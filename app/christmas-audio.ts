@@ -26,7 +26,7 @@ export default function useChristmasAudio() {
   function start() {
     if (muted.current || requested.current) return;
 
-    const audio = music.current ?? new Audio("/audio/silent-night.mp3");
+    const audio = music.current ?? new Audio("/audio/jingle-bells.mp3");
     audio.loop = true;
     music.current = audio;
     requested.current = true;
