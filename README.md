@@ -44,7 +44,7 @@ Bash 터미널에서 아래 명령을 실행하면 입력이 화면에 표시되
 
 ## Neon PostgreSQL 및 Vercel
 
-1. Neon에서 데이터베이스를 생성하고 사용할 데이터베이스에 [db/schema.sql](db/schema.sql)의 SQL을 실행합니다. Neon SQL Editor 또는 `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/schema.sql`을 사용할 수 있습니다.
+1. Neon에서 데이터베이스를 생성합니다. Vercel Production 빌드는 `DATABASE_URL`에 연결해 [db/schema.sql](db/schema.sql)을 자동 적용합니다. 로컬이나 Preview에서 Neon을 사용하려면 해당 데이터베이스에 Neon SQL Editor 또는 `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/schema.sql`로 스키마를 먼저 적용합니다.
 2. 로컬에서 Neon을 사용하려면 `.env.example`을 `.env.local`로 복사하고 `DATABASE_URL`에 Neon 연결 문자열을 입력한 뒤 서버를 다시 실행합니다.
 3. Vercel에서 Next.js 프로젝트로 가져온 뒤 Node.js 22 이상을 설정합니다. 프로젝트 설정에서 사용할 환경에 `DATABASE_URL`을 등록합니다. 배포된 앱은 이 Neon 데이터베이스에서 메시지를 읽고 씁니다.
 4. 공개 배포 전 같은 데이터베이스를 사용하는 브라우저 두 개에서 메시지 등록과 삭제를 확인합니다. 별도 Neon 브랜치를 쓰면 검토 중의 메시지가 운영 트리에 올라가지 않습니다.
