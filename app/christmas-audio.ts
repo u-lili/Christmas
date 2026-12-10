@@ -4,9 +4,18 @@ import { useEffect, useRef, useState } from "react";
 
 type Chime = { context: AudioContext; output: GainNode };
 
+const christmasTracks = [
+  "/audio/jingle-bells.mp3",
+  "/audio/deck-the-halls.mp3",
+  "/audio/we-wish-you-a-merry-christmas.mp3",
+  "/audio/joy-to-the-world.mp3",
+  "/audio/good-king-wenceslas.mp3",
+];
+
 export default function useChristmasAudio() {
   const [playing, setPlaying] = useState(false);
   const music = useRef<HTMLAudioElement | null>(null);
+  const track = useRef(0);
   const chime = useRef<Chime | null>(null);
   const muted = useRef(false);
   const requested = useRef(false);
@@ -15,23 +24,41 @@ export default function useChristmasAudio() {
   useEffect(() => () => {
     playbackAttempt.current++;
     requested.current = false;
-    music.current?.pause();
+    if (music.current) {
+      music.current.onended = null;
+      music.current.pause();
+    }
     music.current = null;
+    track.current = 0;
     if (chime.current && chime.current.context.state !== "closed") {
       void chime.current.context.close().catch(() => {});
     }
     chime.current = null;
   }, []);
 
+  function playTrack(audio: HTMLAudioElement) {
+    const attempt = ++playbackAttempt.current;
+    setPlaying(true);
+    void audio.play().catch(() => {
+      if (playbackAttempt.current !== attempt) return;
+      requested.current = false;
+      setPlaying(false);
+    });
+  }
+
   function start() {
     if (muted.current || requested.current) return;
 
-    const audio = music.current ?? new Audio("/audio/jingle-bells.mp3");
-    audio.loop = true;
-    music.current = audio;
+    if (!music.current) {
+      const audio = new Audio(christmasTracks[track.current]);
+      audio.onended = () => {
+        track.current = (track.current + 1) % christmasTracks.length;
+        audio.src = christmasTracks[track.current];
+        if (requested.current) playTrack(audio);
+      };
+      music.current = audio;
+    }
     requested.current = true;
-    const attempt = ++playbackAttempt.current;
-    setPlaying(true);
 
     try {
       if (!chime.current) {
@@ -52,11 +79,7 @@ export default function useChristmasAudio() {
       // Music remains available if this browser cannot open a Web Audio output.
     }
 
-    void audio.play().catch(() => {
-      if (playbackAttempt.current !== attempt) return;
-      requested.current = false;
-      setPlaying(false);
-    });
+    playTrack(music.current);
   }
 
   function toggle() {
