@@ -422,7 +422,7 @@ h1, h2, p { margin: 0; }
 
 @media (max-width: 780px) {
   .scene {
-    width: max(162vw, 85svh);
+    width: clamp(162vw, 85svh, 178vw);
     left: 50%;
     top: 49%;
     translate: -64% -42%;

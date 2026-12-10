@@ -48,6 +48,7 @@ function Modal({ label, children, onDismiss, showScene = false }: {
   showScene?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pointerClickStartedHere = useRef(false);
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -58,6 +59,16 @@ function Modal({ label, children, onDismiss, showScene = false }: {
       className={showScene ? "glass modal message-modal" : "glass modal"}
       aria-label={label}
       onCancel={(event) => { event.preventDefault(); onDismiss(); }}
+      onPointerDown={(event) => { pointerClickStartedHere.current = event.button === 0; }}
+      onPointerCancel={() => { pointerClickStartedHere.current = false; }}
+      onClickCapture={(event) => {
+        // A placement tap can open the dialog on pointerup, before its click arrives.
+        if (event.detail > 0 && !pointerClickStartedHere.current) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        pointerClickStartedHere.current = false;
+      }}
       onClick={(event) => { if (event.target === event.currentTarget) onDismiss(); }}
     >
       <div className="modal-content">
