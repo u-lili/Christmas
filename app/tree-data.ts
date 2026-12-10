@@ -72,15 +72,24 @@ export function countCharacters(text: string) {
   return segmentCharacters(text).length;
 }
 
+// Branch tips in winter-room.webp, relative to the .tree rectangle.
 const treeOutline = [
-  { y: 0.13, left: 0.46, right: 0.54 },
-  { y: 0.24, left: 0.37, right: 0.62 },
-  { y: 0.36, left: 0.31, right: 0.70 },
-  { y: 0.49, left: 0.24, right: 0.76 },
-  { y: 0.62, left: 0.16, right: 0.83 },
-  { y: 0.75, left: 0.10, right: 0.89 },
-  { y: 0.86, left: 0.06, right: 0.94 },
-  { y: 0.92, left: 0.12, right: 0.89 },
+  { y: 0.05, left: 0.51, right: 0.53 },
+  { y: 0.10, left: 0.45, right: 0.57 },
+  { y: 0.16, left: 0.38, right: 0.65 },
+  { y: 0.21, left: 0.34, right: 0.73 },
+  { y: 0.27, left: 0.28, right: 0.74 },
+  { y: 0.32, left: 0.23, right: 0.76 },
+  { y: 0.36, left: 0.24, right: 0.81 },
+  { y: 0.43, left: 0.18, right: 0.82 },
+  { y: 0.52, left: 0.15, right: 0.87 },
+  { y: 0.61, left: 0.11, right: 0.90 },
+  { y: 0.71, left: 0.05, right: 0.94 },
+  { y: 0.82, left: 0.01, right: 0.97 },
+  { y: 0.92, left: 0.02, right: 0.99 },
+  { y: 0.96, left: 0.04, right: 0.98 },
+  { y: 0.98, left: 0.11, right: 0.91 },
+  { y: 0.993, left: 0.22, right: 0.85 },
 ];
 
 export function isTreePoint({ x, y }: Placement) {
