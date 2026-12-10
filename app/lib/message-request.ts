@@ -100,6 +100,13 @@ export function validatedPassword(value: unknown) {
   throw new RequestError(`비밀번호는 ${MIN_PASSWORD_LENGTH}~${MAX_PASSWORD_LENGTH}자로 입력해 주세요.`, 400);
 }
 
+export function validatedPlacement({ x, y }: Record<string, unknown>) {
+  if (typeof x !== "number" || typeof y !== "number" || !isTreePoint({ x, y })) {
+    throw new RequestError("트리 안에서 오너먼트를 걸 위치를 골라 주세요.", 400);
+  }
+  return { x, y };
+}
+
 export function validatedMessage(body: Record<string, unknown>) {
   const name = validatedText(body.name, MAX_NAME_LENGTH, "이름", true);
   const message = validatedText(body.message, MAX_MESSAGE_LENGTH, "메시지", false);
@@ -108,15 +115,11 @@ export function validatedMessage(body: Record<string, unknown>) {
   const color = ornamentColors.find((option) => option.id === body.color)?.id;
   if (!type || !color) throw new RequestError("오너먼트 종류와 색상을 선택해 주세요.", 400);
 
-  const { threadColor, x, y } = body;
+  const { threadColor } = body;
   if (typeof threadColor !== "string" || !/^(#[0-9a-f]{6}|vintage|multi|pastel)$/i.test(threadColor)) {
     throw new RequestError("실 색상을 선택해 주세요.", 400);
   }
-  if (typeof x !== "number" || typeof y !== "number" || !isTreePoint({ x, y })) {
-    throw new RequestError("트리 안에서 오너먼트를 걸 위치를 골라 주세요.", 400);
-  }
-
-  return { name, message, password, type, color, threadColor: threadColor.toLowerCase(), x, y };
+  return { name, message, password, type, color, threadColor: threadColor.toLowerCase(), ...validatedPlacement(body) };
 }
 
 const hashSize = 32;
@@ -156,6 +159,7 @@ export async function checkRateLimit(request: Request, messageId?: string) {
     : null;
   const address = forwarded?.split(",")[0].trim() ?? "";
   const source = createHash("sha256").update(isIP(address) ? address : "local").digest("hex");
+  // Deletion and relocation share the existing credential-attempt buckets.
   const keys = messageId ? [
     { id: `delete-source:${source}`, limit: 30 },
     { id: `delete-source-message:${source}:${messageId}`, limit: 5 },

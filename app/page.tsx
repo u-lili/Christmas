@@ -88,6 +88,8 @@ export default function Home() {
   const [position, setPosition] = useState<Placement>();
   const [pointerPoint, setPointerPoint] = useState<Placement>();
   const [openMessage, setOpenMessage] = useState<PublicMessage>();
+  const [movingMessage, setMovingMessage] = useState<PublicMessage>();
+  const [movePassword, setMovePassword] = useState("");
   const [deleteStage, setDeleteStage] = useState<"password" | "confirm">();
   const [deletePassword, setDeletePassword] = useState("");
   const [shareLink, setShareLink] = useState("");
@@ -98,10 +100,12 @@ export default function Home() {
   const bounds = useRef<HTMLDivElement>(null);
   const activePointer = useRef<number | null>(null);
   const audio = useChristmasAudio();
-  const selectedOrnament = draft.type && draft.color ? { type: draft.type, color: draft.color } : undefined;
-  const keyboardPoint = position ?? initialTreePoint;
+  const decoration = movingMessage ?? draft;
+  const selectedOrnament = decoration.type && decoration.color ? { type: decoration.type, color: decoration.color } : undefined;
+  const placedOrnaments = movingMessage ? messages.filter((message) => message.id !== movingMessage.id) : messages;
+  const keyboardPoint = position ?? (movingMessage ? { x: movingMessage.x, y: movingMessage.y } : initialTreePoint);
   const pendingPoint = phase === "place" ? pointerPoint ?? keyboardPoint : position;
-  const canPlacePending = pendingPoint && isTreePoint(pendingPoint) && !overlapsOrnament(pendingPoint, messages);
+  const canPlacePending = pendingPoint && isTreePoint(pendingPoint) && !overlapsOrnament(pendingPoint, placedOrnaments);
 
   const loadMessages = useCallback(async (signal?: AbortSignal) => {
     setLoadError("");
@@ -154,7 +158,7 @@ export default function Home() {
       return;
     }
     if (!draft.password.trim() || countCharacters(draft.password) < MIN_PASSWORD_LENGTH) {
-      setError(`삭제용 비밀번호를 ${MIN_PASSWORD_LENGTH}자 이상 입력해 주세요.`);
+      setError(`메시지 비밀번호를 ${MIN_PASSWORD_LENGTH}자 이상 입력해 주세요.`);
       return;
     }
     if (!selectedOrnament || !draft.threadColor) {
@@ -167,11 +171,38 @@ export default function Home() {
     setPhase("place");
   }
 
-  function returnToDraft() {
+  function startMove(message: PublicMessage) {
+    audio.start();
+    setOpenMessage(undefined);
+    setMovingMessage(message);
+    setMovePassword("");
+    setPosition(undefined);
     setPointerPoint(undefined);
     setNotice("");
     setError("");
+    setPhase("place");
+  }
+
+  function returnFromPlacement() {
+    setPointerPoint(undefined);
+    setNotice("");
+    setError("");
+    if (movingMessage) {
+      setOpenMessage(messages.find((message) => message.id === movingMessage.id));
+      setMovingMessage(undefined);
+      setMovePassword("");
+      setPosition(undefined);
+      setPhase(undefined);
+      return;
+    }
     setPhase("edit");
+  }
+
+  function chooseAnotherPoint() {
+    if (busy) return;
+    setMovePassword("");
+    setError("");
+    setPhase("place");
   }
 
   function choosePoint(point: Placement) {
@@ -179,7 +210,7 @@ export default function Home() {
       setNotice("트리 가지 안에 오너먼트를 놓아 주세요.");
       return;
     }
-    if (overlapsOrnament(point, messages)) {
+    if (overlapsOrnament(point, placedOrnaments)) {
       setNotice("이미 오너먼트가 걸려 있어요. 옆 가지를 골라 주세요.");
       return;
     }
@@ -204,7 +235,7 @@ export default function Home() {
   function placeWithKeyboard(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
       event.preventDefault();
-      returnToDraft();
+      returnFromPlacement();
       return;
     }
     if (event.key === "Enter" || event.key === " ") {
@@ -224,33 +255,49 @@ export default function Home() {
     if (isTreePoint(point)) setPosition(point);
   }
 
-  async function saveMessage() {
-    if (busy || !position || !selectedOrnament || !draft.threadColor) return;
+  async function saveMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !position || !selectedOrnament || !decoration.threadColor) return;
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/messages", {
-        method: "POST",
+      const response = await fetch(movingMessage ? `/api/messages/${encodeURIComponent(movingMessage.id)}` : "/api/messages", {
+        method: movingMessage ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, ...position }),
+        body: JSON.stringify(movingMessage ? { ...position, password: movePassword } : { ...draft, ...position }),
       });
       const data = await response.json();
       if (!response.ok) {
         if (response.status === 409) {
           setPhase("place");
           setPosition(undefined);
+          setMovePassword("");
           setNotice(data.error);
           await loadMessages();
           return;
         }
+        if (movingMessage && response.status === 404) {
+          setMessages((previous) => previous.filter((message) => message.id !== movingMessage.id));
+          setMovingMessage(undefined);
+          setMovePassword("");
+          setPhase(undefined);
+          setNotice(data.error);
+          return;
+        }
+        if (movingMessage && response.status === 403) setMovePassword("");
         throw new Error(data.error);
       }
-      setMessages((previous) => [...previous, data.message]);
+      setMessages((previous) => movingMessage
+        ? previous.map((message) => message.id === movingMessage.id ? data.message : message)
+        : [...previous, data.message]);
       setNewId(data.message.id);
       setDraft(newDraft());
+      setMovingMessage(undefined);
+      setMovePassword("");
+      setPosition(undefined);
       setPhase(undefined);
       audio.playHang();
-      setNotice("트리에 마음을 걸었어요.");
+      setNotice(movingMessage ? "장식 위치를 바꿨어요." : "트리에 마음을 걸었어요.");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "메시지를 저장하지 못했어요.");
     } finally {
@@ -348,7 +395,7 @@ export default function Home() {
           onLostPointerCapture={stopTrackingPointer}
           data-testid="tree"
         >
-          {messages.map((item) => (
+          {placedOrnaments.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -376,7 +423,13 @@ export default function Home() {
 
       <header className="masthead">
         {phase === "place" ? (
-          <button className="icon-button" type="button" aria-label="작성으로 돌아가기" title="작성으로 돌아가기" onClick={returnToDraft}>←</button>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label={movingMessage ? "메시지로 돌아가기" : "작성으로 돌아가기"}
+            title={movingMessage ? "메시지로 돌아가기" : "작성으로 돌아가기"}
+            onClick={returnFromPlacement}
+          >←</button>
         ) : (
           <span className="brand"><span className="brand-star" aria-hidden="true">✧</span> A CHRISTMAS TREE</span>
         )}
@@ -424,7 +477,7 @@ export default function Home() {
                   if (countCharacters(event.target.value) <= MAX_NAME_LENGTH) updateDraft("name", event.target.value);
                 }} placeholder="이름" autoComplete="nickname" />
               </label>
-              <label className="field">삭제용 비밀번호
+              <label className="field">메시지 비밀번호
                 <input required type="password" minLength={MIN_PASSWORD_LENGTH} maxLength={MAX_PASSWORD_LENGTH} value={draft.password} onChange={(event) => updateDraft("password", event.target.value)} placeholder="4자 이상" autoComplete="new-password" />
               </label>
             </div>
@@ -465,17 +518,25 @@ export default function Home() {
       )}
 
       {phase === "confirm" && selectedOrnament && (
-        <Modal showScene label="메시지 최종 확인" onDismiss={() => { if (!busy) { setError(""); setPhase("place"); } }}>
+        <Modal showScene label={movingMessage ? "장식 위치 변경" : "메시지 최종 확인"} onDismiss={chooseAnotherPoint}>
           <div className="modal-crystal"><Crystal {...selectedOrnament} /></div>
-          <h2>이 장식을 트리에 걸까요?</h2>
-          <div className="modal-knit"><Knit text={draft.message.trim()} color={draft.threadColor} /></div>
-          <p className="byline">– {draft.name.trim()}</p>
-          <p className="modal-note">마음을 걸면 메시지, 장식과 위치를 바꿀 수 없어요.</p>
-          {error && <p className="error" role="alert">{error}</p>}
-          <div className="actions centered">
-            <button type="button" className="secondary" disabled={busy} onClick={() => { setError(""); setPhase("place"); }}>위치 다시 고르기</button>
-            <button type="button" className="primary" disabled={busy} onClick={saveMessage}>{busy ? "거는 중…" : "트리 장식하기"}</button>
-          </div>
+          <h2>{movingMessage ? "장식 위치 변경" : "이 장식을 트리에 걸까요?"}</h2>
+          {!movingMessage && <div className="modal-knit"><Knit text={draft.message.trim()} color={draft.threadColor} /></div>}
+          <p className="byline">– {decoration.name.trim()}</p>
+          <form onSubmit={saveMessage}>
+            {movingMessage ? (
+              <label className="field move-password">메시지 비밀번호
+                <input required type="password" autoComplete="off" minLength={MIN_PASSWORD_LENGTH} maxLength={MAX_PASSWORD_LENGTH} value={movePassword} readOnly={busy} onChange={(event) => setMovePassword(event.target.value)} placeholder="작성할 때 정한 비밀번호" />
+              </label>
+            ) : <p className="modal-note">메시지 비밀번호는 위치 변경과 삭제에 사용해요.</p>}
+            {error && <p className="error" role="alert">{error}</p>}
+            <div className="actions centered">
+              <button type="button" className="secondary" disabled={busy} onClick={chooseAnotherPoint}>위치 다시 고르기</button>
+              <button type="submit" className="primary" disabled={busy}>
+                {busy ? "저장 중…" : movingMessage ? "위치 저장" : "트리 장식하기"}
+              </button>
+            </div>
+          </form>
         </Modal>
       )}
 
@@ -484,7 +545,12 @@ export default function Home() {
           <div className="modal-crystal"><Crystal type={openMessage.type} color={openMessage.color} /></div>
           <div className="modal-knit"><Knit text={openMessage.message} color={openMessage.threadColor} /></div>
           <p className="byline">– {openMessage.name}</p>
-          {!deleteStage && <button type="button" className="text-button delete-link" onClick={() => setDeleteStage("password")}>메시지 삭제</button>}
+          {!deleteStage && (
+            <div className="message-actions">
+              <button type="button" className="text-button" onClick={() => startMove(openMessage)}>위치 바꾸기</button>
+              <button type="button" className="text-button" onClick={() => setDeleteStage("password")}>메시지 삭제</button>
+            </div>
+          )}
           {deleteStage === "password" && (
             <form className="delete-form" onSubmit={(event) => { event.preventDefault(); setError(""); setDeleteStage("confirm"); }}>
               <label className="field">삭제용 비밀번호

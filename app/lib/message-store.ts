@@ -1,10 +1,13 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { ornamentSpacing, overlapsOrnament, type Placement, type PublicMessage } from "../tree-data";
 
 type StoredMessage = PublicMessage & { passwordHash: string };
+type PostgresMessage = Omit<PublicMessage, "createdAt"> & { createdAt: Date };
+type NearbyPlacement = Placement & { id: string };
+type MoveResult = PublicMessage | "missing" | "conflict";
 type RateLimit = { id: string; limit: number };
 type RateResult = { id: string; attempts: number; expires_at: string | number };
 
@@ -12,6 +15,7 @@ type MessageStore = {
   list(): Promise<PublicMessage[]>;
   insert(message: StoredMessage): Promise<boolean>;
   hashFor(id: string): Promise<string | undefined>;
+  move(id: string, passwordHash: string, point: Placement): Promise<MoveResult>;
   remove(id: string, passwordHash: string): Promise<boolean>;
   rateLimit(keys: RateLimit[], now: number, window: number): Promise<RateResult[]>;
 };
@@ -28,43 +32,56 @@ function searchBounds({ x, y }: Placement) {
   return [x - ornamentSpacing.x, x + ornamentSpacing.x, y - ornamentSpacing.y, y + ornamentSpacing.y];
 }
 
+function postgresPublicMessage(message: PostgresMessage): PublicMessage {
+  return { ...message, createdAt: message.createdAt.toISOString() };
+}
+
 function createPostgresStore(connectionString: string): MessageStore {
   const pool = new Pool({ connectionString, max: 4, connectionTimeoutMillis: 5000 });
   pool.on("error", () => console.error("White Christmas: idle database connection failed."));
 
+  async function placementTransaction<Result>(callback: (connection: PoolClient) => Promise<Result>) {
+    const connection = await pool.connect();
+    try {
+      await connection.query("BEGIN");
+      // Serialize placement checks against inserts, moves, and removals, while allowing tree reads.
+      await connection.query("LOCK TABLE christmas_messages IN SHARE ROW EXCLUSIVE MODE");
+      const result = await callback(connection);
+      await connection.query("COMMIT");
+      return result;
+    } catch (error) {
+      await connection.query("ROLLBACK");
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async function nearby(connection: PoolClient, point: Placement) {
+    const result = await connection.query<NearbyPlacement>(
+      "SELECT id, x, y FROM christmas_messages WHERE x BETWEEN $1 AND $2 AND y BETWEEN $3 AND $4",
+      searchBounds(point),
+    );
+    return result.rows;
+  }
+
   return {
     async list() {
-      const result = await pool.query<Omit<PublicMessage, "createdAt"> & { createdAt: Date }>(
+      const result = await pool.query<PostgresMessage>(
         `SELECT ${messageColumns} FROM christmas_messages ORDER BY created_at, id`,
       );
-      return result.rows.map((message) => ({ ...message, createdAt: message.createdAt.toISOString() }));
+      return result.rows.map(postgresPublicMessage);
     },
 
     async insert(message) {
-      const connection = await pool.connect();
-      try {
-        await connection.query("BEGIN");
-        // Serialize placement checks while keeping tree reads available.
-        await connection.query("LOCK TABLE christmas_messages IN SHARE ROW EXCLUSIVE MODE");
-        const existing = await connection.query<Placement>(
-          "SELECT x, y FROM christmas_messages WHERE x BETWEEN $1 AND $2 AND y BETWEEN $3 AND $4",
-          searchBounds(message),
+      return placementTransaction(async (connection) => {
+        if (overlapsOrnament(message, await nearby(connection, message))) return false;
+        await connection.query(
+          `INSERT INTO christmas_messages (${insertColumns}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          messageValues(message),
         );
-        const overlaps = overlapsOrnament(message, existing.rows);
-        if (!overlaps) {
-          await connection.query(
-            `INSERT INTO christmas_messages (${insertColumns}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-            messageValues(message),
-          );
-        }
-        await connection.query("COMMIT");
-        return !overlaps;
-      } catch (error) {
-        await connection.query("ROLLBACK");
-        throw error;
-      } finally {
-        connection.release();
-      }
+        return true;
+      });
     },
 
     async hashFor(id) {
@@ -73,6 +90,23 @@ function createPostgresStore(connectionString: string): MessageStore {
         [id],
       );
       return rows[0]?.password_hash;
+    },
+
+    async move(id, passwordHash, point) {
+      return placementTransaction<MoveResult>(async (connection) => {
+        const matching = await connection.query(
+          "SELECT 1 FROM christmas_messages WHERE id = $1 AND password_hash = $2",
+          [id, passwordHash],
+        );
+        if (!matching.rowCount) return "missing";
+        const others = (await nearby(connection, point)).filter((item) => item.id !== id);
+        if (overlapsOrnament(point, others)) return "conflict";
+        const { rows } = await connection.query<PostgresMessage>(
+          `UPDATE christmas_messages SET x = $1, y = $2 WHERE id = $3 RETURNING ${messageColumns}`,
+          [point.x, point.y, id],
+        );
+        return postgresPublicMessage(rows[0]);
+      });
     },
 
     async remove(id, passwordHash) {
@@ -135,9 +169,10 @@ function createSqliteStore(): MessageStore {
   `);
 
   const list = db.prepare(`SELECT ${messageColumns} FROM christmas_messages ORDER BY created_at, id`);
-  const nearby = db.prepare("SELECT x, y FROM christmas_messages WHERE x BETWEEN ? AND ? AND y BETWEEN ? AND ?");
+  const nearby = db.prepare("SELECT id, x, y FROM christmas_messages WHERE x BETWEEN ? AND ? AND y BETWEEN ? AND ?");
   const insert = db.prepare(`INSERT INTO christmas_messages (${insertColumns}) VALUES (?,?,?,?,?,?,?,?,?,?)`);
   const hashFor = db.prepare("SELECT password_hash FROM christmas_messages WHERE id = ?");
+  const updatePosition = db.prepare(`UPDATE christmas_messages SET x = ?, y = ? WHERE id = ? RETURNING ${messageColumns}`);
   const remove = db.prepare("DELETE FROM christmas_messages WHERE id = ? AND password_hash = ?");
   const expireLimits = db.prepare("DELETE FROM christmas_rate_limits WHERE expires_at <= ?");
   const incrementLimit = db.prepare(`
@@ -172,6 +207,14 @@ function createSqliteStore(): MessageStore {
     },
     async hashFor(id) {
       return hashFor.get(id)?.password_hash as string | undefined;
+    },
+    async move(id, passwordHash, point) {
+      return transaction<MoveResult>(() => {
+        if (hashFor.get(id)?.password_hash !== passwordHash) return "missing";
+        const existing = nearby.all(...searchBounds(point)) as NearbyPlacement[];
+        if (overlapsOrnament(point, existing.filter((item) => item.id !== id))) return "conflict";
+        return updatePosition.get(point.x, point.y, id) as PublicMessage;
+      });
     },
     async remove(id, passwordHash) {
       return remove.run(id, passwordHash).changes === 1;

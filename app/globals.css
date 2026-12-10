@@ -375,7 +375,8 @@ h1, h2, p { margin: 0; }
 .modal-note, .byline { font-size: 13px; color: var(--muted); margin-top: 11px; overflow-wrap: anywhere; }
 .byline { color: var(--ink); font-size: 14px; }
 .text-button { border: 0; background: transparent; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; padding: 5px; font-size: 12px; }
-.delete-link { margin-top: 18px; }
+.message-actions { display: flex; justify-content: center; gap: 12px; margin-top: 18px; }
+.move-password { width: min(100%, 260px); margin: 14px auto 0; text-align: left; }
 .delete-form { width: min(100%, 260px); margin: 14px auto 0; }
 .delete-form p { font-size: 13px; }
 .delete-form > button { margin-top: 8px; }
